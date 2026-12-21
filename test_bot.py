@@ -25,4 +25,28 @@ class TestStudio(unittest.TestCase):
         self.assertIn('последнем',s.query(2,'morning',True)['text'])
         self.assertIn('формат',s.query(1,'/cancel')['text'])
         self.assertEqual(s.db.execute('select count(*) from requests').fetchone()[0],0)
+    def test_operator_and_private_status(self):
+        s=self.s
+        for action,cb in [('/start',False),('portrait',True),('morning',True),('@demo_user',False),('submit',True)]:
+            s.query(1,action,cb)
+        ref,_,_,initial=s.operator_queue()[0]
+        self.assertEqual(initial,'new')
+        self.assertEqual(s.query(2,f'/status {ref}')['text'],'Заявка не найдена.')
+        self.assertNotIn('@demo_user',str(s.operator_queue()))
+        self.assertTrue(s.operator_set_status(ref,'contacted'))
+        self.assertIn('в работе',s.query(1,f'/status {ref.lower()}')['text'])
+        self.assertTrue(s.operator_set_status(ref,'confirmed'))
+        self.assertFalse(s.operator_set_status(ref,'new'))
+        s.query(1,'/start')
+        self.assertIn('подтверждена',s.query(1,f'/status {ref}')['text'])
+    def test_status_migration_preserves_existing_request(self):
+        import sqlite3
+        old_path=os.path.join(self.tmp.name,'old.db')
+        with sqlite3.connect(old_path) as db:
+            db.executescript("CREATE TABLE requests (ref TEXT PRIMARY KEY, chat INTEGER, package TEXT, slot TEXT, handle TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP); INSERT INTO requests(ref,chat,package,slot,handle) VALUES ('ABCDEF01',1,'family','weekend','@demo_user');")
+        old=Studio(old_path)
+        try:
+            self.assertEqual(old.operator_queue(),[('ABCDEF01','family','weekend','new')])
+        finally:
+            old.db.close()
 if __name__=='__main__': unittest.main()
